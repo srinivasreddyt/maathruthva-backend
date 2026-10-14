@@ -1,7 +1,7 @@
 const crypto = require('crypto');
 const { safeEqual, sendError } = require('../lib/security');
 const { ORDER_ID } = require('../lib/razorpay');
-const { finalizeOrder, rejectOrder } = require('../lib/orders');
+const { finalizeOrder, rejectOrder, markWebhookReceived } = require('../lib/orders');
 
 const HANDLED_EVENTS = new Set(['payment.captured', 'payment.authorized', 'order.paid', 'payment.failed']);
 
@@ -47,12 +47,14 @@ async function handler(req, res) {
       const p = (payload.payment && payload.payment.entity) || {};
       const why = [p.error_description, p.error_reason].filter(Boolean).join(' - ') || 'The payment failed';
       const recorded = await rejectOrder(orderId, 'payment_failed', why);
+      await markWebhookReceived(orderId, event.event);
       return res.status(200).json({ ok: true, recorded });
     }
 
     // Failures (database, Razorpay not yet consistent, ...) answer non-2xx so Razorpay retries later.
     const result = await finalizeOrder(orderId);
     if (!result.saved && result.reason === 'not_configured') return res.status(503).json({ error: 'Order storage is not configured' });
+    if (result.saved) await markWebhookReceived(orderId, event.event);
     return res.status(200).json({ ok: true, saved: result.saved, reason: result.reason || null });
   } catch (e) {
     return sendError(res, e);
