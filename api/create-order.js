@@ -1,4 +1,4 @@
-const { handle, getBody, cleanText, isEmail, normalizeIndianPhone, getVerifiedUser, sendError } = require('../lib/security');
+const { handle, getBody, cleanText, isEmail, normalizeIndianPhone, getVerifiedUser, sendError, HttpError } = require('../lib/security');
 const { computeOrder } = require('../lib/pricing');
 const { rz } = require('../lib/razorpay');
 const { saveDraft } = require('../lib/orders');
@@ -47,7 +47,7 @@ module.exports = async (req, res) => {
       notes,
     });
 
-    await saveDraft(rzOrder.id, {
+    const draftSaved = await saveDraft(rzOrder.id, {
       uid: user ? user.uid : '',
       items: order.items,
       subtotal: order.subtotal,
@@ -60,6 +60,8 @@ module.exports = async (req, res) => {
       email: email || (user ? user.email.toLowerCase() : ''),
       phone: cleanText(body.phone, 20),
     });
+    // The server is the only place orders are saved, so refuse to start a payment it could not record.
+    if (draftSaved === false) throw new HttpError(503, 'Could not start your checkout. Please try again in a moment.');
 
     res.status(200).json({
       keyId: process.env.RAZORPAY_KEY_ID,
